@@ -233,3 +233,45 @@ def test_dedicated_entry_takes_over_and_returns_sensor_to_global(config_dir, cap
 
     asyncio.run(run())
     assert "already exists - ignoring" not in caplog.text
+
+
+@pytest.mark.parametrize("legacy_active", [False, True])
+def test_legacy_sensor_id_is_reused_only_when_inactive(config_dir, legacy_active):
+    async def run():
+        hass = await _start(config_dir)
+        try:
+            uid, device_id = await _thermostat(hass, "Office")
+            thermostat_entry = hass.config_entries.async_get_entry(uid)
+            registry = er.async_get(hass)
+            legacy = registry.async_get_or_create(
+                "binary_sensor",
+                THERMOSTAT_DOMAIN,
+                f"{uid}_heating_failure_state",
+                config_entry=thermostat_entry,
+                device_id=device_id,
+                suggested_object_id="office_legacy",
+            )
+            if legacy_active:
+                hass.states.async_set(legacy.entity_id, STATE_OFF)
+
+            entry = _global_entry()
+            await hass.config_entries.async_add(entry)
+            await hass.async_block_till_done()
+            sensor = _sensor(hass, uid)
+            _assert_active(hass, sensor, entry, device_id)
+            if legacy_active:
+                assert sensor.entity_id != legacy.entity_id
+                assert registry.async_get(legacy.entity_id) == legacy
+            else:
+                assert sensor.entity_id == legacy.entity_id
+                assert sensor.platform == DOMAIN
+
+            assert await hass.config_entries.async_reload(entry.entry_id)
+            await hass.async_block_till_done()
+            reloaded = _sensor(hass, uid)
+            assert (reloaded.id, reloaded.entity_id) == (sensor.id, sensor.entity_id)
+            _assert_active(hass, reloaded, entry, device_id)
+        finally:
+            await hass.async_stop(force=True)
+
+    asyncio.run(run())

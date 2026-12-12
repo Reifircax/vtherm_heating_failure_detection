@@ -141,7 +141,7 @@ def _async_take_legacy_entity_id(
     Entity registry identity includes the integration platform, so Home Assistant
     cannot transfer a registry entry from the core domain to this plugin. When
     the legacy sensor has already been unloaded, remove only its stale registry
-    entry and reuse its entity ID as the suggested ID of the plugin entity.
+    entry and return its entity ID for the plugin to reuse.
     """
     registry = er.async_get(hass)
     device_id = _async_vtherm_device_id(hass, thermostat_unique_id)
@@ -201,6 +201,17 @@ async def async_setup_entry(
             elif existing.device_id is not None:
                 device = dr.async_get(hass).async_get(existing.device_id)
             registry.async_update_entity(existing.entity_id, **update_kwargs)
+        elif legacy_entity_id is not None:
+            # An entity's suggested_object_id is a base that HA can prefix
+            # with the device name. Reserve the full legacy ID in the registry.
+            registry.async_get_or_create(
+                BINARY_SENSOR_DOMAIN,
+                DOMAIN,
+                _sensor_unique_id(unique_id),
+                config_entry=entry,
+                device_id=device.id if device is not None else None,
+                suggested_object_id=legacy_entity_id.removeprefix(f"{BINARY_SENSOR_DOMAIN}."),
+            )
         if device is None:
             _LOGGER.debug(
                 "%s - no climate entity is registered for %s, creating its sensor "
@@ -208,7 +219,7 @@ async def async_setup_entry(
                 DOMAIN,
                 unique_id,
             )
-        entities.append(HeatingFailureBinarySensor(hass, unique_id, legacy_entity_id, device))
+        entities.append(HeatingFailureBinarySensor(hass, unique_id, device))
     if entities:
         async_add_entities(entities)
     _async_remove_orphan_devices(hass, entry)
@@ -224,7 +235,6 @@ class HeatingFailureBinarySensor(BinarySensorEntity):
         self,
         hass: HomeAssistant,
         thermostat_unique_id: str,
-        legacy_entity_id: str | None = None,
         device: dr.DeviceEntry | None = None,
     ) -> None:
         self._hass = hass
@@ -236,16 +246,6 @@ class HeatingFailureBinarySensor(BinarySensorEntity):
         # is done with ``device_entry``. A ``device_info`` would be resolved
         # against this plugin's config entry and create a separate device.
         self.device_entry = device
-        self._legacy_object_id = (
-            legacy_entity_id.removeprefix(f"{BINARY_SENSOR_DOMAIN}.")
-            if legacy_entity_id is not None
-            else None
-        )
-
-    @property
-    def suggested_object_id(self) -> str | None:
-        """Reuse the historical object ID when the legacy registry entry was stale."""
-        return self._legacy_object_id or super().suggested_object_id
 
     @property
     def is_on(self) -> bool:
